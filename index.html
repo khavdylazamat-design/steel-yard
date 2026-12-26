@@ -1,0 +1,216 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>Стальной двор</title>
+<style>
+*{box-sizing:border-box;margin:0;user-select:none;-webkit-user-select:none}
+body{overflow:hidden;background:#1d2621;color:#f2eedc;font:16px system-ui,sans-serif;touch-action:none}
+canvas{display:block}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-start;align-items:center;gap:10px;padding:16px;overflow:auto}
+[hidden]{display:none!important}
+button,input{font:inherit;padding:10px 16px;border:2px solid #c9b36a;background:#26312b;color:inherit;border-radius:4px}
+button.on{background:#c9b36a;color:#1d2621}
+#go{font-size:24px;font-weight:700;padding:12px 60px;background:#d9622b;border-color:#d9622b}
+.row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center}
+h1{margin-bottom:auto;font-size:34px}
+#hud div,#hud canvas,#hud button{position:fixed}
+#cross,#gun{width:26px;height:26px;border:2px solid #fff;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}
+#cross{left:50%;top:50%}#gun{width:10px;height:10px;border-color:#ffb347}
+#info{left:10px;top:10px;white-space:pre;text-shadow:0 1px 3px #000}
+#map{right:10px;top:10px;width:130px;height:130px;border:2px solid #c9b36a}
+#msg{left:0;right:0;top:62%;text-align:center;font-weight:700;text-shadow:0 1px 3px #000}
+#stick{left:24px;bottom:24px;width:130px;height:130px;border:2px solid #fff8;border-radius:50%}
+#fire{right:24px;bottom:34px;width:96px;height:96px;border-radius:50%;background:#d9622bcc}
+</style></head><body>
+<div id="menu" class="screen">
+  <h1>Стальной двор</h1>
+  <div id="status"></div>
+  <div class="row" id="tanks"></div>
+  <div class="row"><input id="name" placeholder="Ваше имя" maxlength="16">
+    <label>Чувствительность <input id="sens" type="range" min="0.3" max="3" step="0.1" value="1"></label></div>
+  <button id="go">В бой</button>
+  <div class="row"><button id="create">Создать комнату</button><input id="code" placeholder="Код" size="5" maxlength="4"><button id="join">Войти</button></div>
+  <div class="row"><button id="startBtn" hidden>Начать бой</button><button id="cancel" hidden>Выйти из комнаты</button></div>
+</div>
+<div id="hud" hidden><div id="cross"></div><div id="gun"></div><div id="info"></div><canvas id="map" width="130" height="130"></canvas><div id="msg"></div><div id="stick"></div><button id="fire">Огонь</button></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {TANKS,HALF,HOUSES,CRATES,height} from './shared.js';
+const $=id=>document.getElementById(id);
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x9fc0d0); scene.fog=new THREE.Fog(0x9fc0d0,90,240);
+const cam=new THREE.PerspectiveCamera(65,1,.5,400);
+const gl=new THREE.WebGLRenderer({antialias:true}); gl.setPixelRatio(Math.min(devicePixelRatio,1.5)); document.body.prepend(gl.domElement);
+const resize=()=>{gl.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();};
+addEventListener('resize',resize); resize();
+scene.add(new THREE.HemisphereLight(0xffffff,0x556644,1.6));
+const sun=new THREE.DirectionalLight(0xfff2d0,1.6); sun.position.set(40,80,20); scene.add(sun);
+const mat=c=>new THREE.MeshLambertMaterial({color:c});
+function box(w,h,d,c,x=0,y=0,z=0,parent=scene){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));m.position.set(x,y,z);parent.add(m);return m;}
+const ground=new THREE.PlaneGeometry(HALF*2,HALF*2,90,90); ground.rotateX(-Math.PI/2);
+const v=ground.attributes.position;
+for(let i=0;i<v.count;i++)v.setY(i,height(v.getX(i),v.getZ(i)));
+ground.computeVertexNormals(); scene.add(new THREE.Mesh(ground,mat(0x77915a)));
+for(const roadX of [-44,0,44])for(let z=-HALF+2;z<HALF;z+=2)box(7,.2,2.2,0x8d8272,roadX,height(roadX,z),z);
+for(const [x,z,w,d,h] of HOUSES){
+  const y=height(x,z); box(w,h+2,d,0xcdbb98,x,y+h/2-1,z); box(w+1,1,d+1,0x9b4a35,x,y+h+.5,z);
+}
+const crates=CRATES.map(([x,z])=>box(2,2,2,0xa9793f,x,height(x,z)+1,z));
+function makeTank(type,enemy){
+  const s=TANKS[type], g=new THREE.Group(), k=type==='heavy'?1.15:1;
+  box(2.6*k,1,6,s.color,0,1.1,0,g);
+  for(const x of [-1.5,1.5])box(.6,1,6.2,0x2b2b28,x*k,.6,0,g);
+  const t=new THREE.Group(); g.add(t);
+  box(2.3*k,1,2.8*k,s.color,0,2.1,0,t);
+  box(2.4*k,.15,.6,enemy?0xd23b2a:0x35b56a,0,2.7,-.6,t);
+  const gun=new THREE.Group(); gun.position.y=2.2; t.add(gun);
+  box(.3*k,.3*k,3.6,0x3a3d33,0,0,2.8,gun);
+  scene.add(g); return {g,t,gun};
+}
+let ws,me,tank='medium',tanks=new Map(),snap=null,playing=false,camYaw=0,camPitch=-.18,aim=[0,0,0];
+const send=m=>ws?.readyState===1&&ws.send(JSON.stringify(m));
+for(const [key,s] of Object.entries(TANKS)){
+  const b=document.createElement('button');
+  b.textContent=`${s.name}: HP ${s.hp}, урон ${s.dmg}, броня ${s.hull.front}, скорость ${s.speed}, КД ${s.reload} с`;
+  b.onclick=()=>{tank=key;[...$('tanks').children].forEach(c=>c.classList.toggle('on',c===b));showHangar();};
+  $('tanks').append(b);
+}
+$('tanks').firstChild.classList.add('on');
+let hangar;
+function showHangar(){if(hangar)scene.remove(hangar.g);hangar=makeTank(tank);hangar.g.position.set(0,height(0,0),0);}
+showHangar();
+function connect(){
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
+  ws.onopen=()=>$('status').textContent='';
+  ws.onclose=()=>{$('status').textContent='Нет связи с сервером, переподключаюсь…';if(playing)toMenu();inRoom(false);setTimeout(connect,2000);};
+  ws.onmessage=e=>on(JSON.parse(e.data));
+}
+connect();
+function inRoom(yes){$('cancel').hidden=!yes;if(!yes)$('startBtn').hidden=true;}
+const join=mode=>send({t:'join',mode,tank,name:$('name').value,code:$('code').value});
+$('go').onclick=()=>join('quick'); $('create').onclick=()=>join('create'); $('join').onclick=()=>join('code');
+$('startBtn').onclick=()=>send({t:'start'});
+$('cancel').onclick=()=>{send({t:'leave'});inRoom(false);$('status').textContent='';};
+let lobbyHost=null,msgTimer;
+const say=t=>{$('msg').textContent=t;clearTimeout(msgTimer);msgTimer=setTimeout(()=>$('msg').textContent='',2500);};
+const words={pen:'Пробитие',nopen:'Броня не пробита',ricochet:'Рикошет'};
+const booms=[],shellMeshes=[];
+function on(m){
+  if(m.t==='error')$('status').textContent=m.msg;
+  if(m.t==='lobby'){
+    inRoom(true); lobbyHost=m.host;
+    $('status').textContent=`${m.isPublic?'Поиск игроков':'Код комнаты: '+m.code}. ${m.names.length} из ${m.need}: ${m.names.join(', ')}`+(m.isPublic?'. Старт при полной комнате или через 20 с, когда есть двое.':'');
+    // сервер принимает запуск только от создателя комнаты
+    $('startBtn').hidden=m.isPublic||m.names.length<2;
+  }
+  if(m.t==='start'){
+    tanks.forEach(t=>scene.remove(t.g)); tanks.clear(); snap=null;
+    const mine=m.players.find(p=>p.id===m.you);
+    for(const p of m.players){const t=makeTank(p.tank,p.team!==mine.team);Object.assign(t,p,{fresh:true});tanks.set(p.id,t);}
+    me=tanks.get(m.you); camYaw=mine.team?Math.PI:0; camPitch=-.18;
+    crates.forEach(c=>c.visible=true); hangar.g.visible=false;
+    playing=true; $('menu').hidden=true; $('hud').hidden=false;
+  }
+  if(m.t==='snap'){
+    snap=m;
+    for(const [id,x,z,yaw,tur,pitch,hp,cd,kills] of m.p){const t=tanks.get(id);if(t)Object.assign(t,{x,z,yaw,tur,pitch,hp,cd,kills});}
+  }
+  if(m.t==='crate')crates[m.i].visible=false;
+  if(m.t==='boom'){const b=new THREE.Mesh(new THREE.SphereGeometry(1,8,6),new THREE.MeshBasicMaterial({color:0xffa630,transparent:true}));b.position.set(...m.p);scene.add(b);booms.push(b);}
+  if(m.t==='hit')say(words[m.res]+(m.dmg?': −'+m.dmg:''));
+  if(m.t==='hurt')say('По вам: '+words[m.res]+(m.dmg?' −'+m.dmg:''));
+  if(m.t==='kill')say(`${m.a} уничтожил ${m.b}`);
+  if(m.t==='end'){
+    const r=m.winner<0?'Ничья':m.winner===me.team?'Победа':'Поражение';
+    toMenu(); $('status').textContent=r+'. '+m.score.map(s=>`${s.name}: ${s.kills}`).join(', ');
+  }
+}
+function toMenu(){
+  playing=false; document.exitPointerLock?.(); $('menu').hidden=false; $('hud').hidden=true; inRoom(false);
+  tanks.forEach(t=>scene.remove(t.g)); tanks.clear(); hangar.g.visible=true; keys={}; firing=false; joy=[0,0];
+}
+let keys={},firing=false,joy=[0,0],stickId=null,lookId=null,last=[0,0];
+const look=(dx,dy)=>{const k=.003*$('sens').value;camYaw-=dx*k;camPitch=Math.max(-.6,Math.min(.25,camPitch-dy*k));};
+addEventListener('keydown',e=>keys[e.code]=true); addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('blur',()=>{keys={};firing=false;});
+gl.domElement.addEventListener('pointerdown',e=>{
+  if(!playing)return;
+  if(e.pointerType==='mouse'){
+    if(document.pointerLockElement)firing=true; else gl.domElement.requestPointerLock();
+  }else{lookId=e.pointerId;last=[e.clientX,e.clientY];}
+});
+addEventListener('mousemove',e=>{if(document.pointerLockElement)look(e.movementX,e.movementY);});
+const stick=e=>{const r=$('stick').getBoundingClientRect(),f=v=>Math.max(-1,Math.min(1,v/50));joy=[f(e.clientX-r.left-65),f(e.clientY-r.top-65)];};
+$('stick').onpointerdown=e=>{stickId=e.pointerId;stick(e);};
+$('fire').onpointerdown=()=>firing=true;
+addEventListener('pointermove',e=>{
+  if(e.pointerId===stickId)stick(e);
+  if(e.pointerId===lookId){look((e.clientX-last[0])*1.6,(e.clientY-last[1])*1.6);last=[e.clientX,e.clientY];}
+});
+function up(e){
+  if(e.pointerId===stickId){stickId=null;joy=[0,0];}
+  else if(e.pointerId===lookId)lookId=null;
+  else firing=false;
+}
+addEventListener('pointerup',up); addEventListener('pointercancel',up);
+setInterval(()=>{
+  if(!playing)return;
+  const k=(a,b)=>keys[a]||keys[b]?1:0;
+  send({t:'input',aim,fire:firing||!!keys.Space,
+    th:k('KeyW','ArrowUp')-k('KeyS','ArrowDown')-joy[1], tn:k('KeyA','ArrowLeft')-k('KeyD','ArrowRight')-joy[0]});
+},50);
+const lerpA=(a,b,t)=>a+Math.atan2(Math.sin(b-a),Math.cos(b-a))*t;
+function findAim(dir){
+  const p=cam.position.clone();
+  for(let d=1;d<220;d++){
+    p.addScaledVector(dir,1);
+    if(d<16)continue;
+    if(p.y<height(p.x,p.z))break;
+    if(HOUSES.some(([x,z,w,h2,h])=>Math.abs(p.x-x)<w/2&&Math.abs(p.z-z)<h2/2&&p.y<height(x,z)+h))break;
+    if([...tanks.values()].some(t=>t.team!==me.team&&t.hp>0&&Math.hypot(p.x-t.g.position.x,p.z-t.g.position.z)<2.2&&p.y<t.g.position.y+2.8))break;
+  }
+  return p;
+}
+const mapG=$('map').getContext('2d');
+function minimap(){
+  const s=130/(HALF*2), flip=me.team?-1:1, pt=(x,z)=>[65-x*s*flip,65-z*s*flip];
+  mapG.fillStyle='#3d4d34';mapG.fillRect(0,0,130,130);
+  mapG.fillStyle='#b9a888';for(const [x,z,w,d] of HOUSES){const [a,b]=pt(x,z);mapG.fillRect(a-w*s/2,b-d*s/2,w*s,d*s);}
+  tanks.forEach(t=>{
+    // противников показываем всех: засвет появится позже
+    mapG.fillStyle=t.hp<=0?'#222':t===me?'#fff':t.team===me.team?'#4be08a':'#ff5540';
+    const [a,b]=pt(t.g.position.x,t.g.position.z);mapG.beginPath();mapG.arc(a,b,4,0,7);mapG.fill();
+  });
+}
+let prev=performance.now();
+gl.setAnimationLoop(now=>{
+  const dt=Math.min(.05,(now-prev)/1000);prev=now;
+  for(let i=booms.length;i--;){const b=booms[i];b.scale.addScalar(dt*9);b.material.opacity-=dt*3;if(b.material.opacity<=0){scene.remove(b);booms.splice(i,1);}}
+  const shells=playing&&snap?snap.shells:[];
+  while(shellMeshes.length<shells.length){const m=box(.4,.4,.4,0xfff0a0);shellMeshes.push(m);}
+  shellMeshes.forEach((m,i)=>{m.visible=!!shells[i];if(shells[i])m.position.set(...shells[i]);});
+  if(!playing){const a=now/5000;cam.position.set(Math.sin(a)*13,height(0,0)+5,Math.cos(a)*13);cam.lookAt(0,height(0,0)-1,0);}
+  else if(snap){
+    const f=1-Math.exp(-dt*15);
+    tanks.forEach(t=>{
+      if(t.x===undefined)return;
+      const p=t.g.position, n=t.fresh?1:f; t.fresh=false;
+      p.x+=(t.x-p.x)*n;p.z+=(t.z-p.z)*n;p.y=height(p.x,p.z);
+      t.g.rotation.y=lerpA(t.g.rotation.y,t.yaw,n);
+      t.t.rotation.y=lerpA(t.t.rotation.y,t.tur-t.g.rotation.y,n);
+      t.gun.rotation.x=-t.pitch;
+      t.g.scale.y=t.hp>0?1:.6;
+    });
+    const p=me.g.position, c=Math.cos(camPitch), dir=new THREE.Vector3(Math.sin(camYaw)*c,Math.sin(camPitch),Math.cos(camYaw)*c);
+    cam.position.set(p.x,p.y+5,p.z).addScaledVector(dir,-13);
+    cam.position.y=Math.max(cam.position.y,height(cam.position.x,cam.position.z)+1);
+    cam.lookAt(cam.position.clone().add(dir)); cam.updateMatrixWorld();
+    const target=findAim(dir); aim=target.toArray();
+    const range=Math.hypot(target.x-p.x,target.z-p.z), tur=me.tur??camYaw, gp=me.pitch??0;
+    const g=new THREE.Vector3(p.x+Math.sin(tur)*range,p.y+2.2+Math.tan(gp)*range,p.z+Math.cos(tur)*range).project(cam);
+    $('gun').style.left=(g.x+1)*innerWidth/2+'px';$('gun').style.top=(1-g.y)*innerHeight/2+'px';
+    const left=Math.max(0,snap.time|0);
+    $('info').textContent=`HP ${me.hp} / ${TANKS[me.tank].hp}${me.hp<=0?' (уничтожен)':''}\n${me.cd>0?'Перезарядка '+me.cd.toFixed(1)+' с':'Орудие готово'}\nУничтожено: ${me.kills}\n${left/60|0}:${String(left%60).padStart(2,'0')}`;
+    minimap();
+  }
+  gl.render(scene,cam);
+});
+</script></body></html>
